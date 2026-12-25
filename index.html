@@ -1,0 +1,346 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#061510">
+  <title>Kimi's Mission to Save the Woods</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+    body {
+      display: grid;
+      place-items: center;
+      background: radial-gradient(circle at 50% 20%, #1b5141, #061510 60%, #020706);
+      color: #effff4;
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    }
+    #game {
+      position: relative;
+      width: min(100vw, 56.25vh);
+      height: 100vh;
+      max-height: 900px;
+      border: 1px solid rgba(156, 255, 180, .25);
+      background: linear-gradient(#071827, #11352b 55%, #06110e);
+      box-shadow: 0 20px 80px #000c;
+      overflow: hidden;
+    }
+    canvas { width: 100%; height: 100%; display: block; }
+    #hud {
+      position: absolute;
+      z-index: 3;
+      top: 10px;
+      left: 10px;
+      right: 10px;
+      display: flex;
+      justify-content: space-between;
+      pointer-events: none;
+      font-size: 12px;
+      font-weight: 800;
+      text-shadow: 0 2px 6px #000;
+    }
+    .chip {
+      padding: 7px 10px;
+      border: 1px solid rgba(156, 255, 180, .25);
+      border-radius: 10px;
+      background: rgba(3, 15, 15, .78);
+      backdrop-filter: blur(6px);
+    }
+    #overlay {
+      position: absolute;
+      z-index: 4;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+      background: rgba(1, 10, 8, .58);
+      text-align: center;
+    }
+    #overlay.hidden { display: none; }
+    .panel {
+      width: min(520px, 100%);
+      max-height: 94%;
+      overflow: auto;
+      padding: 28px 24px;
+      border: 1px solid rgba(156, 255, 180, .38);
+      border-radius: 22px;
+      background: linear-gradient(145deg, rgba(9, 35, 28, .97), rgba(3, 15, 16, .97));
+      box-shadow: 0 20px 70px #000c;
+    }
+    .eyebrow { color: #9affac; font-size: 10px; letter-spacing: .18em; font-weight: 900; }
+    h1 { margin: 10px 0; font-size: clamp(28px, 7vw, 46px); line-height: 1.05; }
+    p { color: #c7dacf; line-height: 1.55; }
+    button {
+      min-height: 44px;
+      padding: 11px 20px;
+      border: 0;
+      border-radius: 12px;
+      background: linear-gradient(#b7ff93, #5ddc78);
+      color: #052013;
+      font-weight: 900;
+      cursor: pointer;
+    }
+    @media (max-width: 560px) {
+      #game { width: 100vw; height: 100vh; border: 0; }
+    }
+  </style>
+</head>
+<body>
+  <main id="game">
+    <canvas id="canvas" width="960" height="540" aria-label="Kimi forest rescue game"></canvas>
+    <div id="hud">
+      <div class="chip">KIMI • FOREST OPS</div>
+      <div class="chip" id="status">LEVEL 1 / 5</div>
+      <div class="chip" id="hearts">💚💚💚💚💚</div>
+    </div>
+    <section id="overlay">
+      <div class="panel">
+        <div class="eyebrow">A FOREST RESCUE ADVENTURE</div>
+        <h1>Kimi's Mission<br>to Save the Woods</h1>
+        <p>The rainforest is calling. Scout the jungle, cross the river, and catch the Forest Thief.</p>
+        <div style="color:#aaffac;font-size:12px;font-weight:800;margin:16px">Story by Dhiyanith</div>
+        <button id="start">START MISSION ▶</button>
+      </div>
+    </section>
+  </main>
+  <script>
+    (() => {
+      const canvas = document.querySelector("#canvas");
+      const ctx = canvas.getContext("2d");
+      const overlay = document.querySelector("#overlay");
+      const status = document.querySelector("#status");
+      const heartsText = document.querySelector("#hearts");
+      const W = 960, H = 540;
+      const keys = {};
+      let running = false, won = false, level = 1, hearts = 5, score = 0;
+      let player = { x: 170, y: 380, vx: 0, vy: 0, grounded: true };
+      let time = 0, progress = 0, last = 0;
+      let obstacles = [], signals = [];
+
+      addEventListener("keydown", event => {
+        keys[event.key.toLower] = true;
+        if (["arrowleft", "arrowright", "arrowup", "arrowdown", " "].includes(event.key.toLower())) event.preventDefault();
+        if (event.key === " " && running) jump();
+      });
+      addEventListener("keyup", event => keys[event.key.toLower] = false);
+
+      function reset(n) {
+        level = n;
+        hearts = 5;
+        progress = 0;
+        won = false;
+        player = { x: 170, y: level === 1 ? 280 : 405, vx: 0, vy: 0, grounded: true };
+        obstacles = [];
+        signals = level === 1
+          ? [{x: 380, y: 180, got: false}, {x: 620, y: 320, got: false}, {x: 790, y: 220, got: false}]
+          : [];
+        for (let i = 0; i < 5; i++) {
+          obstacles.push({ x: 420 + i * 180, y: 405, w: 54, h: 38, hit: false });
+        }
+        updateHud();
+      }
+
+      function updateHud() {
+        status.textContent = `LEVEL ${level} / 5 • ★ ${String(score).padStart(4, "0")}`;
+        heartsText.textContent = "💚".repeat(hearts) + "🖤".repeat(5 - hearts);
+      }
+
+      function jump() {
+        if (level > 1 && player.grounded) {
+          player.vy = -520;
+          player.grounded = false;
+        }
+      }
+
+      function hit() {
+        hearts--;
+        updateHud();
+        if (hearts <= 0) {
+          running = false;
+          overlay.classList.remove("hidden");
+          overlay.querySelector("h1").textContent = "Try Again, Ranger!";
+          document.querySelector("#start").textContent = "RETRY LEVEL";
+        }
+      }
+
+      function complete() {
+        score += hearts * 100;
+        if (level < 5) {
+          reset(level + 1);
+        } else {
+          running = false;
+          won = true;
+          overlay.classList.remove("hidden");
+          overlay.querySelector("h1").innerHTML = "The Woods Are Safe!";
+          overlay.querySelector("p").textContent = `The Forest Thief was caught. Final score: ${score}`;
+          document.querySelector("#start").textContent = "PLAY AGAIN";
+          updateHud();
+        }
+      }
+
+      document.querySelector("#start").addEventListener("click", () => {
+        overlay.classList.add("hidden");
+        overlay.querySelector("h1").innerHTML = "Kimi's Mission<br>to Save the Woods";
+        overlay.querySelector("p").textContent = "The rainforest is calling. Scout the jungle, cross the river, and catch the Forest Thief.";
+        document.querySelector("#start").textContent = "START MISSION ▶";
+        score = won ? 0 : score;
+        reset(won ? 1 : 1);
+        running = true;
+      });
+
+      function update(dt) {
+        if (!running) return;
+        time += dt;
+        if (level === 1) {
+          let dx = (keys["arrowright"] || keys["d"] ? 1 : 0) - (keys["arrowleft"] || keys["a"] ? 1 : 0);
+          let dy = (keys["arrowdown"] || keys["s"] ? 1 : 0) - (keys["arrowup"] || keys["w"] ? 1 : 0);
+          player.x = Math.max(40, Math.min(W - 40, player.x + dx * 260 * dt));
+          player.y = Math.max(70, Math.min(H - 80, player.y + dy * 220 * dt));
+          signals.forEach(signal => {
+            if (!signal.got && Math.hypot(player.x - signal.x, player.y - signal.y) < 55) {
+              signal.got = true;
+              score += 150;
+              updateHud();
+            }
+          });
+          progress = signals.filter(signal => signal.got).length / signals.length * 100;
+        } else {
+          let dx = (keys["arrowright"] || keys["d"] ? 1 : 0) - (keys["arrowleft"] || keys["a"] ? 1 : 0);
+          player.x += dx * 170 * dt;
+          player.x = Math.max(100, Math.min(220, player.x));
+          if (!player.grounded) {
+            player.vy += 1250 * dt;
+            player.y += player.vy * dt;
+            if (player.y >= 405) {
+              player.y = 405;
+              player.vy = 0;
+              player.grounded = true;
+            }
+          }
+          obstacles.forEach(obstacle => {
+            obstacle.x -= (level === 5 ? 310 : 250) * dt;
+            if (obstacle.x < -70) obstacle.x = W + 80 + Math.random() * 200;
+            if (!obstacle.hit &&
+                Math.abs(player.x - (obstacle.x + obstacle.w / 2)) < 58 &&
+                Math.abs(player.y - obstacle.y) < 58 &&
+                player.y > obstacle.y - 30) {
+              obstacle.hit = true;
+              hit();
+            } else if (obstacle.x + obstacle.w < player.x && obstacle.hit) {
+              obstacle.hit = false;
+            }
+          });
+          progress += dt * (level === 5 ? 3 : 4);
+        }
+        if (progress >= 100) complete();
+      }
+
+      function drawKimi(x, y) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.fillStyle = "#d6b18b";
+        ctx.beginPath();
+        ctx.arc(0, -30, 15, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#284c30";
+        ctx.beginPath();
+        ctx.arc(0, -37, 17, Math.PI, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#426b3d";
+        ctx.fillRect(-18, -14, 36, 43);
+        ctx.strokeStyle = "#263e2a";
+        ctx.lineWidth = 9;
+        ctx.beginPath();
+        ctx.moveTo(-8, 28); ctx.lineTo(-14, 47);
+        ctx.moveTo(8, 28); ctx.lineTo(14, 47);
+        ctx.stroke();
+        ctx.fillStyle = "#9cff77";
+        ctx.fillRect(-11, -30, 9, 5);
+        ctx.fillRect(2, -30, 9, 5);
+        ctx.restore();
+      }
+
+      function draw() {
+        const sky = ctx.createLinearGradient(0, 0, 0, H);
+        sky.addColorStop(0, "#071523");
+        sky.addColorStop(.55, "#0b3027");
+        sky.addColorStop(1, "#06120e");
+        ctx.fillStyle = sky;
+        ctx.fillRect(0, 0, W, H);
+
+        ctx.fillStyle = "#072018";
+        for (let i = 0; i < 18; i++) {
+          const x = (i * 67 - time * 12) % (W + 80);
+          ctx.beginPath();
+          ctx.arc(x < -20 ? x + W + 80 : x, 90 + (i % 4) * 18, 55, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.fillStyle = "#123a2b";
+        ctx.fillRect(0, 440, W, 100);
+        ctx.strokeStyle = "rgba(150,255,170,.18)";
+        for (let i = 0; i < 12; i++) {
+          ctx.beginPath();
+          ctx.moveTo(i * 90 - time * 30 % 90, 470 + i % 3 * 18);
+          ctx.lineTo(i * 90 - time * 30 % 90 + 55, 470 + i % 3 * 18);
+          ctx.stroke();
+        }
+
+        if (level === 1) {
+          ctx.save();
+          ctx.translate(player.x, player.y);
+          ctx.fillStyle = "#89ff88";
+          ctx.shadowColor = "#89ff88";
+          ctx.shadowBlur = 18;
+          ctx.fillRect(-28, -10, 56, 20);
+          ctx.fillStyle = "#dfffe4";
+          ctx.beginPath();
+          ctx.arc(0, 0, 7, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+          signals.forEach(signal => {
+            if (signal.got) return;
+            ctx.fillStyle = "#a8ff66";
+            ctx.beginPath();
+            ctx.arc(signal.x, signal.y, 8 + Math.sin(time * 5) * 3, 0, Math.PI * 2);
+            ctx.fill();
+          });
+        } else {
+          obstacles.forEach(obstacle => {
+            ctx.fillStyle = "#9a663e";
+            ctx.fillRect(obstacle.x, obstacle.y - obstacle.h, obstacle.w, obstacle.h);
+            ctx.strokeStyle = "#d1a36d";
+            ctx.strokeRect(obstacle.x + 3, obstacle.y - obstacle.h + 3, obstacle.w - 6, obstacle.h - 6);
+          });
+          ctx.fillStyle = "#d65e24";
+          ctx.fillRect(player.x - 48, player.y - 28, 96, 25);
+          for (const wheelX of [player.x - 38, player.x + 38]) {
+            ctx.fillStyle = "#090d0c";
+            ctx.beginPath();
+            ctx.arc(wheelX, player.y, 20, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          drawKimi(player.x, player.y - 42);
+        }
+
+        ctx.fillStyle = "rgba(2,12,11,.75)";
+        ctx.fillRect(12, 12, 230, 34);
+        ctx.fillStyle = "#baffbc";
+        ctx.font = "800 14px system-ui";
+        ctx.fillText(level === 1 ? `SIGNALS ${signals.filter(s => s.got).length}/3` : `PROGRESS ${Math.min(100, Math.round(progress))}%`, 24, 35);
+      }
+
+      function frame(timestamp) {
+        const dt = Math.min(.033, (timestamp - last) / 1000 || 0);
+        last = timestamp;
+        update(dt);
+        draw();
+        requestAnimationFrame(frame);
+      }
+      reset(1);
+      requestAnimationFrame(frame);
+    })();
+  </script>
+</body>
+</html>
